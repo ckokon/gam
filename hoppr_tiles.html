@@ -17,13 +17,13 @@
         crossorigin="anonymous"></script>
 
     <style>
-        /* Page background: light grey instead of Bootstrap's default white */
+        /* Page background color */
         body {
             --bs-body-bg: #fff;
             background-color: var(--bs-body-bg);
         }
 
-        /* All form fields stay white on the grey page */
+        /* All form fields stay white */
         input[type="text"],
         input[type="url"],
         .form-control {
@@ -85,23 +85,23 @@
         </div>
         <div class="container mt-1">
             <form class="my-0">
-                <div class="container border border-secondary d-inline p-1 me-5">
+                <div class="container border border-secondary bg-white d-inline p-1 me-5">
                     <label class="form-label fs-6" for="vpos_value">Vertical Position:</label>
                     <input type="text" id="vpos_value" value="0" style="width: 50px; border: 0">
                     <input type="range" id="vertical_pos" min="-576" max="1152" step="1" value="0">
                 </div>
-                <div class="container border border-secondary d-inline p-1 me-5">
+                <div class="container border border-secondary bg-white d-inline p-1 me-5">
                     <label class="form-label fs-6" for="hpos_value">Horizontal Position:</label>
                     <input type="text" id="hpos_value" value="0" style="width: 50px; border: 0">
                     <input type="range" id="horizontal_pos" min="-1024" max="2048" step="1" value="0">
                 </div>
-                <div class="container border border-secondary d-inline p-1 me-5">
+                <div class="container border border-secondary bg-white d-inline p-1 me-5">
                     <label class="form-label fs-6" for="scale_value">Scale:</label>
                     <input type="text" id="scale_value" value="1.00000" style="width: 70px; border: 0">
                     <input type="range" id="tiles_scale" min="0" max="3" step="0.00001" value="1">
                 </div>
                 <div class="container d-inline">
-                    <input type="reset" id="reset_values" value="Default Values">
+                    <input class="btn btn-dark btn-sm" type="reset" id="reset_values" value="Default Values">
                 </div>
             </form>
         </div>
