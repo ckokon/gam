@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" type="image/png" href="ss_32x32.png">
+    <title>SpringServe Tiles Ads</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"
+        integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH" crossorigin="anonymous">
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+        integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
+        crossorigin="anonymous"></script>
+
+    <style>
+        /* Player window: 1024x576 (16:9). The 1920x1080 source is scaled down to fit. */
+        #content {
+            width: 1024px;
+            height: 576px;
+            margin: 0 auto 0 auto;
+
+            /* #content is the clipping + positioning container */
+            position: relative;
+            overflow: hidden;
+            background: #000;
+        }
+
+        /* Video fills the window; object-fit keeps the 16:9 picture without cropping or stretching */
+        #contentElement {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+
+        #adContainer {
+            top: 0px;
+            left: 0px;
+            transform-origin: top left;
+        }
+
+        #nativeAdContainer img {
+            display: block;
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container-fluid bg-dark text-center">
+        <a class="text-decoration-none" href="https://www.magnite.com/sellers/">
+            <img class="img-fluid align-middle" src="ss_50x50.png" alt="SpringServe Logo">
+            <span class="text-white align-middle fs-2">SpringServe Tiles Ad</span>
+        </a>
+    </div>
+    <div class="container mt-1">
+        <div class="input-group">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ad-tag-input">Tiles URL:</label>
+            <input class="form-control fs-6" id="ad-tag-input" type="url" name="input-tag"
+                value="https://tiles.springserve.com/nv/1039750?w=1920&h=1080&sizes=1920x200">
+            <button class="btn btn-primary ms-1" id="get_tiles" type="button">Load</button>
+            <button class="btn btn-info ms-1 me-2" id="clear_tiles" type="button">Unload</button>
+        </div>
+        <div class="container mt-1">
+            <form class="my-0">
+                <div class="container border border-secondary d-inline p-1 me-5">
+                    <label class="form-label fs-6" for="vpos_value">Vertical Position:</label>
+                    <input type="text" id="vpos_value" value="0" style="width: 50px; border: 0">
+                    <input type="range" id="vertical_pos" min="-576" max="1152" step="1" value="0">
+                </div>
+                <div class="container border border-secondary d-inline p-1 me-5">
+                    <label class="form-label fs-6" for="hpos_value">Horizontal Position:</label>
+                    <input type="text" id="hpos_value" value="0" style="width: 50px; border: 0">
+                    <input type="range" id="horizontal_pos" min="-1024" max="2048" step="1" value="0">
+                </div>
+                <div class="container border border-secondary d-inline p-1 me-5">
+                    <label class="form-label fs-6" for="scale_value">Scale:</label>
+                    <input type="text" id="scale_value" value="1.00000" style="width: 70px; border: 0">
+                    <input type="range" id="tiles_scale" min="0" max="3" step="0.00001" value="1">
+                </div>
+                <div class="container d-inline">
+                    <input type="reset" id="reset_values" value="Default Values">
+                </div>
+            </form>
+        </div>
+
+        <!-- #content clips children because of overflow:hidden -->
+        <div class="position-relative mb-3" id="content">
+            <div class="position-absolute top-0 start-0 w-100 h-100">
+                <video id="contentElement" width="1024" height="576" controls autoplay loop muted>
+                    <source src="https://assets.springserve.com/video_creatives/001/149/002/Tibet-8020539.mp4"
+                        type="video/mp4">
+                </video>
+            </div>
+
+            <div class="position-absolute" id="adContainer">
+                <div id="nativeAdContainer"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Player window size (must match #content in the CSS)
+        const VIDEO_W = 1024;
+        const VIDEO_H = 576;
+
+        // Default tile position inside the window
+        const DEFAULT_TOP = 0;
+        const DEFAULT_LEFT = 0;
+
+        const adContainer = document.getElementById("adContainer");
+        const nativeAdContainer = document.getElementById("nativeAdContainer");
+
+        const verticalInput = document.getElementById("vpos_value");
+        const verticalSlider = document.getElementById("vertical_pos");
+        const horizontalInput = document.getElementById("hpos_value");
+        const horizontalSlider = document.getElementById("horizontal_pos");
+        const scaleInput = document.getElementById("scale_value");
+        const scaleSlider = document.getElementById("tiles_scale");
+
+        // Video and buttons
+        const video = document.getElementById("contentElement");
+        const getTilesBtn = document.getElementById("get_tiles");
+        const clearTilesBtn = document.getElementById("clear_tiles");
+
+        // When video is paused → click Get Tiles
+        video.addEventListener("pause", () => {
+            if (!video.ended) getTilesBtn.click();
+        });
+
+        // When playback resumes → click Clear Tiles
+        const clickClearOnPlay = () => {
+            if (!video.paused) clearTilesBtn.click();
+        };
+        video.addEventListener("play", clickClearOnPlay);
+        video.addEventListener("playing", clickClearOnPlay);
+
+        function setScale(value) {
+            adContainer.style.transform = `scale(${value})`;
+            scaleSlider.value = value;
+            scaleInput.value = value;
+        }
+
+        // Shrink the tile (never enlarge) so it fits in the space left after its offset
+        function fitTileToWindow() {
+            const img = nativeAdContainer.querySelector("img");
+            if (!img || !img.naturalWidth || !img.naturalHeight) return;
+
+            const left = parseInt(horizontalSlider.value, 10);
+            const top = parseInt(verticalSlider.value, 10);
+            const fit = Math.min(
+                1,
+                (VIDEO_W - left) / img.naturalWidth,
+                (VIDEO_H - top) / img.naturalHeight
+            );
+            setScale(Math.max(0, fit).toFixed(5));
+        }
+
+        // Update container when range sliders change
+        verticalSlider.addEventListener("input", function () {
+            adContainer.style.top = this.value + "px";
+            verticalInput.value = this.value;
+        });
+
+        horizontalSlider.addEventListener("input", function () {
+            adContainer.style.left = this.value + "px";
+            horizontalInput.value = this.value;
+        });
+
+        scaleSlider.addEventListener("input", function () {
+            adContainer.style.transform = `scale(${this.value})`;
+            scaleInput.value = parseFloat(this.value).toFixed(5);
+        });
+
+        // Update container when input fields change
+        verticalInput.addEventListener("input", function () {
+            const value = parseInt(this.value, 10);
+            if (!isNaN(value) && value >= parseInt(verticalSlider.min) && value <= parseInt(verticalSlider.max)) {
+                adContainer.style.top = value + "px";
+                verticalSlider.value = value;
+            }
+        });
+
+        horizontalInput.addEventListener("input", function () {
+            const value = parseInt(this.value, 10);
+            if (!isNaN(value) && value >= parseInt(horizontalSlider.min) && value <= parseInt(horizontalSlider.max)) {
+                adContainer.style.left = value + "px";
+                horizontalSlider.value = value;
+            }
+        });
+
+        scaleInput.addEventListener("input", function () {
+            const value = parseFloat(this.value);
+            if (!isNaN(value) && value >= parseFloat(scaleSlider.min) && value <= parseFloat(scaleSlider.max)) {
+                adContainer.style.transform = `scale(${value})`;
+                scaleSlider.value = value;
+            }
+        });
+
+        // Reset values (position back to default, scale re-fitted to the window)
+        document.getElementById("reset_values").addEventListener("click", (e) => {
+            e.preventDefault();
+            verticalSlider.value = DEFAULT_TOP;
+            verticalInput.value = DEFAULT_TOP;
+            horizontalSlider.value = DEFAULT_LEFT;
+            horizontalInput.value = DEFAULT_LEFT;
+
+            adContainer.style.top = DEFAULT_TOP + "px";
+            adContainer.style.left = DEFAULT_LEFT + "px";
+            setScale((1).toFixed(5));
+            fitTileToWindow();
+        });
+
+        // Clear tiles
+        clearTilesBtn.addEventListener("click", () => {
+            nativeAdContainer.innerHTML = "";
+        });
+
+        // Fetch tiles
+        getTilesBtn.addEventListener("click", async () => {
+            try {
+                const tilesUrl = document.getElementById("ad-tag-input").value;
+                const response = await fetch(tilesUrl);
+                if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
+
+                const data = await response.json();
+                const adm = JSON.parse(data.seatbid[0].bid[0].adm);
+                const imgUrl = adm.native.assets[0].img.url;
+
+                const img = document.createElement("img");
+                img.onload = fitTileToWindow;   // auto-scale once the real size is known
+                img.src = imgUrl;
+
+                nativeAdContainer.replaceChildren(img);
+
+                // Fire impression tracker
+                await fetch(adm.native.imptrackers[0]);
+            } catch (error) {
+                console.error(`Error: ${error.message}`);
+            }
+        });
+    </script>
+</body>
+
+</html>
