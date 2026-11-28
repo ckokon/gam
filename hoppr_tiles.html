@@ -218,8 +218,12 @@
         // Fetch tiles
         getTilesBtn.addEventListener("click", async () => {
             try {
-                const tilesUrl = document.getElementById("ad-tag-input").value;
-                const response = await fetch(tilesUrl);
+                // Add a fresh cache-buster (cb) to every request; replaces any cb already in the URL
+                const url = new URL(document.getElementById("ad-tag-input").value);
+                url.searchParams.set("cb", Date.now() + Math.floor(Math.random() * 1e6));
+                console.log(`Tiles request: ${url.toString()}`);
+
+                const response = await fetch(url, { cache: "no-store" });
                 if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
 
                 const data = await response.json();
