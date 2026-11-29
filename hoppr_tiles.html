@@ -83,6 +83,11 @@
                 value="https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8">
             <button class="btn btn-primary ms-1 me-2" id="load_video" type="button">Load Video</button>
         </div>
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="user-agent-input">User-Agent:</label>
+            <input class="form-control fs-6 me-2" id="user-agent-input" type="text" name="input-user-agent"
+                placeholder="Leave empty to use the browser's own User-Agent">
+        </div>
         <div class="container mt-1">
             <form class="my-0">
                 <div class="container border border-secondary bg-white d-inline p-1 me-5">
@@ -107,7 +112,7 @@
         </div>
 
         <!-- #content clips children because of overflow:hidden -->
-        <div class="position-relative mb-3" id="content">
+        <div class="position-relative my-3" id="content">
             <div class="position-absolute top-0 start-0 w-100 h-100">
                 <!-- Source is set from the Video URL field on page load -->
                 <video id="contentElement" width="1024" height="576" controls autoplay loop muted playsinline></video>
@@ -146,6 +151,17 @@
         // Video URL field
         const videoUrlInput = document.getElementById("video-url-input");
         const loadVideoBtn = document.getElementById("load_video");
+
+        // User-Agent field: pre-filled with this browser's User-Agent
+        const userAgentInput = document.getElementById("user-agent-input");
+        // userAgentInput.value = navigator.userAgent;
+        userAgentInput.value = "Mozilla/5.0 (Linux; Android 12; NVSH800H1 Build/SC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.46 Mobile Safari/537.36";
+
+        // Request headers for ad calls: User-Agent (URL-encoded), only if the field is not empty
+        function adRequestHeaders() {
+            const ua = userAgentInput.value.trim();
+            return ua ? { "User-Agent": encodeURIComponent(ua) } : {};
+        }
 
         // Shaka Player instance (null if Shaka failed to load or the browser is unsupported)
         let player = null;
@@ -313,13 +329,33 @@
                 // Add a fresh cache-buster (cb) to every request; replaces any cb already in the URL
                 const url = new URL(document.getElementById("ad-tag-input").value);
                 url.searchParams.set("cb", Date.now() + Math.floor(Math.random() * 1e6));
+
+                // Also send the User-Agent as the "ua" query parameter (URL-encoded, spaces as %20);
+                // replaces any ua already in the URL
+                url.searchParams.delete("ua");
+                const ua = userAgentInput.value.trim();
+                if (ua) url.search += (url.search ? "&" : "?") + "ua=" + encodeURIComponent(ua);
                 console.log(`Tiles request: ${url.toString()}`);
 
-                const response = await fetch(url, { cache: "no-store" });
+                const headers = adRequestHeaders();
+                if (headers["User-Agent"]) console.log(`User-Agent header: ${headers["User-Agent"]}`);
+
+                const response = await fetch(url, { cache: "no-store", headers });
                 if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
 
-                const data = await response.json();
-                const adm = JSON.parse(data.seatbid[0].bid[0].adm);
+                // No fill: 204 No Content, an empty body, or no bids in the response
+                const body = await response.text();
+                if (response.status === 204 || !body.trim()) {
+                    console.warn(`No ad returned (HTTP ${response.status}, empty response) - no fill for this request.`);
+                    return;
+                }
+                const data = JSON.parse(body);
+                const bid = data.seatbid?.[0]?.bid?.[0];
+                if (!bid?.adm) {
+                    console.warn("No ad returned (response has no bids) - no fill for this request.", data);
+                    return;
+                }
+                const adm = JSON.parse(bid.adm);
                 const imgUrl = adm.native.assets[0].img.url;
 
                 const img = document.createElement("img");
@@ -329,7 +365,7 @@
                 nativeAdContainer.replaceChildren(img);
 
                 // Fire impression tracker
-                await fetch(adm.native.imptrackers[0]);
+                await fetch(adm.native.imptrackers[0], { headers: adRequestHeaders() });
             } catch (error) {
                 console.error(`Error: ${error.message}`);
             }
