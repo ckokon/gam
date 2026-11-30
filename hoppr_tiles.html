@@ -73,7 +73,7 @@
         <div class="input-group">
             <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ad-tag-input">Tiles URL:</label>
             <input class="form-control fs-6" id="ad-tag-input" type="url" name="input-tag"
-                value="https://tiles.springserve.com/nv/1039750?w=1920&h=1080&sizes=1920x200">
+                value="https://tiles.springserve.com/nv/1038927?w=320&h=1080&native_template=clickable_image&app_name=Starhub%20TV%2B%20Pro&app_bundle=com.starhub.tv.stb&app_store_url=https%3A%2F%2Fplay.google.com%2Fstore%2Fapps%2Fdetails%3Fid%3Dcom.starhub.tv.stb&url=starhubtvplus.com&did=a7f6e388-c273-42c9-b350-8481f4231b95&ifa_type=ppid&dnt=0&coppa=0&lmt=0&us_privacy=1---&gdpr=0">
             <button class="btn btn-primary ms-1" id="get_tiles" type="button">Load</button>
             <button class="btn btn-info ms-1 me-2" id="clear_tiles" type="button">Unload</button>
         </div>
@@ -87,6 +87,11 @@
             <label class="input-group-text bg-dark text-white fs-6 ms-2" for="user-agent-input">User-Agent:</label>
             <input class="form-control fs-6 me-2" id="user-agent-input" type="text" name="input-user-agent"
                 placeholder="Leave empty to use the browser's own User-Agent">
+        </div>
+        <div class="input-group mt-1">
+            <label class="input-group-text bg-dark text-white fs-6 ms-2" for="ip-addr-input">IP Address:</label>
+            <input class="form-control fs-6 me-2" id="ip-addr-input" type="text" name="input-ip-addr"
+                value="203.117.45.22" placeholder="Leave empty to not send an IP address (e.g. 203.0.113.10)">
         </div>
         <div class="container mt-1">
             <form class="my-0">
@@ -157,10 +162,26 @@
         // userAgentInput.value = navigator.userAgent;
         userAgentInput.value = "Mozilla/5.0 (Linux; Android 12; NVSH800H1 Build/SC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.46 Mobile Safari/537.36";
 
-        // Request headers for ad calls: User-Agent (URL-encoded), only if the field is not empty
+        // IP Addr field: sent as the "ip" query parameter on tiles requests (only if not empty)
+        const ipAddrInput = document.getElementById("ip-addr-input");
+        ipAddrInput.addEventListener("input", () => ipAddrInput.classList.remove("is-invalid"));
+
+        // Basic IPv4 / IPv6 format check
+        function isValidIp(ip) {
+            const ipv4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
+            const ipv6 = /^[0-9a-fA-F:.]+$/;
+            return ipv4.test(ip) || (ip.includes(":") && ipv6.test(ip));
+        }
+
+        // Request headers for ad calls: User-Agent and X-Forwarded-For, each only if its field is filled in
         function adRequestHeaders() {
             const ua = userAgentInput.value.trim();
-            return ua ? { "User-Agent": encodeURIComponent(ua) } : {};
+            // Header values are sent as plain text (URL-encoding is only for the query string)
+            const headers = ua ? { "User-Agent": ua } : {};
+            // X-Forwarded-For: the IP Addr field, only if it is not empty and looks valid
+            const ip = ipAddrInput.value.trim();
+            if (ip && isValidIp(ip)) headers["X-Forwarded-For"] = ip;
+            return headers;
         }
 
         // Shaka Player instance (null if Shaka failed to load or the browser is unsupported)
@@ -335,10 +356,23 @@
                 url.searchParams.delete("ua");
                 const ua = userAgentInput.value.trim();
                 if (ua) url.search += (url.search ? "&" : "?") + "ua=" + encodeURIComponent(ua);
+
+                // Send the IP address as the "ip" query parameter; replaces any ip already in the URL
+                url.searchParams.delete("ip");
+                const ip = ipAddrInput.value.trim();
+                if (ip) {
+                    if (!isValidIp(ip)) {
+                        ipAddrInput.classList.add("is-invalid");
+                        throw new Error(`Invalid IP address: ${ip}`);
+                    }
+                    ipAddrInput.classList.remove("is-invalid");
+                    url.search += (url.search ? "&" : "?") + "ip=" + encodeURIComponent(ip);
+                }
                 console.log(`Tiles request: ${url.toString()}`);
 
                 const headers = adRequestHeaders();
                 if (headers["User-Agent"]) console.log(`User-Agent header: ${headers["User-Agent"]}`);
+                if (headers["X-Forwarded-For"]) console.log(`X-Forwarded-For header: ${headers["X-Forwarded-For"]}`);
 
                 const response = await fetch(url, { cache: "no-store", headers });
                 if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
