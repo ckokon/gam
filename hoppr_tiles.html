@@ -50,7 +50,14 @@
             object-fit: contain;
         }
 
+        /* Set here too (not only via Bootstrap classes) so the tile overlays the video even if the CDN fails */
+        #content > div:first-child {
+            position: absolute;
+            inset: 0;
+        }
+
         #adContainer {
+            position: absolute;
             top: 0px;
             left: 0px;
             transform-origin: top left;
@@ -58,6 +65,34 @@
 
         #nativeAdContainer img {
             display: block;
+            cursor: pointer;
+        }
+
+        /* Remote-control focus ring for the tile (OK / Enter = click) */
+        #nativeAdContainer img:focus {
+            outline: 4px solid #0d6efd;
+            outline-offset: -4px;
+        }
+
+        /* Tracker log under the player */
+        #trackerLogBar,
+        #trackerLogWrap {
+            width: 1024px;
+            margin: 0 auto;
+        }
+
+        #trackerLogWrap {
+            max-height: 260px;
+            overflow-y: auto;
+            font-size: 0.8rem;
+            margin-bottom: 1rem;
+        }
+
+        #trackerLogWrap .url {
+            max-width: 560px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
     </style>
 </head>
@@ -127,6 +162,29 @@
                 <div id="nativeAdContainer"></div>
             </div>
         </div>
+
+        <!-- Tracker log: every tracker URL, the moment it fired, and what came back -->
+        <div class="d-flex align-items-center gap-3 mb-1" id="trackerLogBar">
+            <span class="fw-semibold">Tracker log</span>
+            <div class="form-check form-switch m-0">
+                <input class="form-check-input" type="checkbox" id="fire-trackers" checked>
+                <label class="form-check-label" for="fire-trackers">Fire trackers (off = log only, nothing sent)</label>
+            </div>
+            <button class="btn btn-outline-secondary btn-sm ms-auto" id="clear_log" type="button">Clear log</button>
+        </div>
+        <div class="border" id="trackerLogWrap">
+            <table class="table table-sm table-striped mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Time</th>
+                        <th>Moment</th>
+                        <th>URL (hover for full)</th>
+                        <th>Result</th>
+                    </tr>
+                </thead>
+                <tbody id="trackerLog"></tbody>
+            </table>
+        </div>
     </div>
 
     <script>
@@ -157,7 +215,7 @@
         const videoUrlInput = document.getElementById("video-url-input");
         const loadVideoBtn = document.getElementById("load_video");
 
-        // User-Agent field: pre-filled with this browser's User-Agent
+        // User-Agent field: pre-filled with a StarHub STB (Android WebView) User-Agent
         const userAgentInput = document.getElementById("user-agent-input");
         // userAgentInput.value = navigator.userAgent;
         userAgentInput.value = "Mozilla/5.0 (Linux; Android 12; NVSH800H1 Build/SC; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/158.0.8127.46 Mobile Safari/537.36";
@@ -339,13 +397,279 @@
             fitTileToWindow();
         });
 
+        // ---------------------------------------------------------------------
+        // Native ad + trackers (OpenRTB Native 1.2)
+        //
+        //   Moment                          What fires
+        //   ------------------------------  --------------------------------------------
+        //   Bid response received           bid.nurl (win notice), if present
+        //   Tile image loaded and shown     every native.imptrackers[] URL
+        //                                   every eventtrackers[] with event 1 (impression)
+        //                                   bid.burl (billing notice), if present
+        //   >= 50% of tile visible for 1s   eventtrackers[] with event 2 (viewable-mrc50)
+        //   100% of tile visible for 1s     eventtrackers[] with event 3 (viewable-mrc100)
+        //   Tile clicked (mouse / OK key)   every link.clicktrackers[] URL (asset + native link),
+        //                                   then link.url opens in a new tab if it is not empty
+        //
+        // Impression and viewability trackers fire once per tile; click trackers fire on every click.
+        // eventtrackers method 1 = image pixel, method 2 = JavaScript tag.
+        // Pixels are sent as no-cors GETs: no CORS preflight and no custom headers, so they
+        // reach the tracker even when it does not allow cross-origin requests.
+        // ---------------------------------------------------------------------
+        const EVENT_NAMES = { 1: "impression", 2: "viewable-mrc50", 3: "viewable-mrc100", 4: "viewable-video50" };
+        const VIEW_RULES = [
+            { event: 2, ratio: 0.5, ms: 1000 },    // MRC display: 50% of pixels for 1 continuous second
+            { event: 3, ratio: 0.99, ms: 1000 }    // 100% of pixels for 1 continuous second
+        ];
+
+        const contentBox = document.getElementById("content");
+        const fireTrackersToggle = document.getElementById("fire-trackers");
+        const trackerLog = document.getElementById("trackerLog");
+        const trackerLogWrap = document.getElementById("trackerLogWrap");
+        document.getElementById("clear_log").addEventListener("click", () => trackerLog.replaceChildren());
+
+        let currentAd = null;   // tile on screen and its tracking state
+        let inflight = null;    // AbortController of the pending tiles request
+        let requestSeq = 0;     // bumps on every load/unload so late responses are ignored
+
+        // Add a row to the tracker log; returns a function that updates the Result cell
+        function logTracker(moment, url, result) {
+            const now = new Date();
+            const time = now.toLocaleTimeString("en-GB", { hour12: false }) + "." + String(now.getMilliseconds()).padStart(3, "0");
+            const row = trackerLog.insertRow();
+            row.insertCell().textContent = time;
+            row.insertCell().textContent = moment;
+            const urlCell = row.insertCell();
+            const urlDiv = document.createElement("div");
+            urlDiv.className = "url text-truncate";
+            urlDiv.textContent = url || "—";
+            urlDiv.title = url || "";
+            urlCell.appendChild(urlDiv);
+            const resultCell = row.insertCell();
+            resultCell.textContent = result;
+            trackerLogWrap.scrollTop = trackerLogWrap.scrollHeight;
+            console.log(`[tracker] ${time} ${moment}: ${result}${url ? " → " + url : ""}`);
+            return (text) => {
+                resultCell.textContent = text;
+                console.log(`[tracker] ${moment}: ${text}${url ? " → " + url : ""}`);
+            };
+        }
+
+        // Replace standard OpenRTB auction macros, e.g. ${AUCTION_PRICE}
+        function expandMacros(url, ad) {
+            const values = {
+                AUCTION_ID: ad.auctionId,
+                AUCTION_BID_ID: ad.bid.id,
+                AUCTION_IMP_ID: ad.bid.impid,
+                AUCTION_SEAT_ID: ad.seat,
+                AUCTION_AD_ID: ad.bid.adid,
+                AUCTION_PRICE: ad.bid.price,
+                AUCTION_CURRENCY: ad.currency
+            };
+            return url.replace(/\$\{(AUCTION_[A-Z_]+)\}/g, (macro, name) =>
+                values[name] != null ? encodeURIComponent(values[name]) : macro);
+        }
+
+        // Send one tracker. method 1 = image pixel, method 2 = JavaScript tag
+        function fireTracker(ad, moment, url, method = 1) {
+            if (!url) return;
+            url = expandMacros(url, ad);
+            if (!fireTrackersToggle.checked) {
+                logTracker(moment, url, "not sent (Fire trackers is off)");
+                return;
+            }
+            const update = logTracker(moment, url, "sending…");
+            if (method === 2) {
+                const s = document.createElement("script");
+                s.async = true;
+                s.onload = () => update("sent (JS loaded)");
+                s.onerror = () => update("FAILED (JS did not load)");
+                s.src = url;
+                ad.scripts.push(s);
+                document.body.appendChild(s);
+                return;
+            }
+            // Pixel: a no-cors GET, like an <img> pixel (no preflight, no custom headers, cookies sent),
+            // but cache "no-store" so repeat clicks on the same tile really go out again
+            // (an <img> with the same URL is served from the browser's image cache with no request).
+            // keepalive lets it finish even if the page is closed straight after a click.
+            // The reply is opaque, so the HTTP status is not readable: check the Network tab for it.
+            fetch(url, { mode: "no-cors", cache: "no-store", credentials: "include", keepalive: true })
+                .then(() => update("sent"))
+                .catch((err) => update(`FAILED (network error / blocked: ${err.message})`));
+        }
+
+        // Fire every eventtracker for one event type (1 = impression, 2 = mrc50, 3 = mrc100, ...)
+        function fireEventTrackers(ad, event) {
+            const label = `event ${event} (${EVENT_NAMES[event] ?? "custom"})`;
+            for (const et of ad.native.eventtrackers ?? []) {
+                if (et.event !== event) continue;
+                if (et.method === 1 || et.method === 2) fireTracker(ad, label, et.url, et.method);
+                else logTracker(label, et.url, `not sent (method ${et.method} not supported)`);
+            }
+        }
+
+        // Tile is loaded and in the player: impression
+        function onImpression(ad) {
+            if (ad !== currentAd || ad.fired.has("impression")) return;
+            ad.fired.add("impression");
+            for (const url of ad.native.imptrackers ?? []) fireTracker(ad, "impression (imptrackers)", url);
+            fireEventTrackers(ad, 1);
+            if (ad.bid.burl) fireTracker(ad, "billing (burl)", ad.bid.burl);
+            startViewability(ad);
+        }
+
+        // Viewability (events 2 and 3): measured against the clipped 1024x576 player window,
+        // so moving the tile with the sliders or scaling it changes what counts as visible
+        function startViewability(ad) {
+            const trackedEvents = new Set((ad.native.eventtrackers ?? []).map(et => et.event));
+            const rules = VIEW_RULES.filter(r => trackedEvents.has(r.event));
+            if (!rules.length) return;
+            if (!("IntersectionObserver" in window)) {
+                logTracker("viewability", "", "not measured (IntersectionObserver unsupported)");
+                return;
+            }
+            ad.observer = new IntersectionObserver((entries) => {
+                const ratio = entries[entries.length - 1].intersectionRatio;
+                for (const r of rules) {
+                    const key = "view" + r.event;
+                    if (ad.fired.has(key)) continue;
+                    if (ratio >= r.ratio && !ad.timers[key]) {
+                        ad.timers[key] = setTimeout(() => {
+                            delete ad.timers[key];
+                            if (ad !== currentAd || ad.fired.has(key)) return;
+                            ad.fired.add(key);
+                            fireEventTrackers(ad, r.event);
+                        }, r.ms);
+                    } else if (ratio < r.ratio && ad.timers[key]) {
+                        clearTimeout(ad.timers[key]);   // dropped below the threshold: restart the clock
+                        delete ad.timers[key];
+                    }
+                }
+            }, { root: contentBox, threshold: [0, 0.5, 0.99, 1] });
+            ad.observer.observe(ad.img);
+        }
+
+        // Tile clicked (mouse, or OK / Enter on a remote): click trackers, then landing page
+        function onClick(ad) {
+            if (ad !== currentAd) return;
+            ad.clicks++;
+            const moment = `click #${ad.clicks} (clicktrackers)`;
+            const assetLink = ad.imgAsset.link ?? {};
+            const nativeLink = ad.native.link ?? {};
+            const trackers = new Set([...(assetLink.clicktrackers ?? []), ...(nativeLink.clicktrackers ?? [])]);
+            for (const url of trackers) fireTracker(ad, moment, url);
+
+            // An asset-level link overrides the ad's default link
+            const dest = assetLink.url || nativeLink.url;
+            if (dest) {
+                const url = expandMacros(dest, ad);
+                logTracker(`click #${ad.clicks} (landing page)`, url, "opened in new tab");
+                window.open(url, "_blank", "noopener");
+            } else {
+                logTracker(`click #${ad.clicks} (landing page)`, "", "none — link.url is empty");
+            }
+        }
+
+        // Pick the first bid with a native ad that has an image asset
+        function parseNativeResponse(data) {
+            for (const seatbid of data.seatbid ?? []) {
+                for (const bid of seatbid.bid ?? []) {
+                    if (!bid.adm) continue;
+                    let adm;
+                    try {
+                        adm = typeof bid.adm === "string" ? JSON.parse(bid.adm) : bid.adm;
+                    } catch (e) {
+                        console.error(`Bid ${bid.id}: adm is not valid JSON`, e, bid.adm);
+                        continue;
+                    }
+                    const native = adm.native ?? adm;   // Native 1.2 allows the fields with or without the "native" wrapper
+                    const imgAsset = (native.assets ?? []).find(a => a.img?.url);
+                    if (!imgAsset) {
+                        console.warn(`Bid ${bid.id}: no image asset in the native ad`, native);
+                        continue;
+                    }
+                    return {
+                        auctionId: data.id,
+                        currency: data.cur ?? "USD",
+                        seat: seatbid.seat,
+                        bid,
+                        native,
+                        imgAsset
+                    };
+                }
+            }
+            return null;
+        }
+
+        function renderAd(parsed) {
+            const ad = {
+                ...parsed,
+                img: null,
+                fired: new Set(),
+                scripts: [],
+                timers: {},
+                observer: null,
+                clicks: 0
+            };
+            currentAd = ad;
+
+            const a = ad.imgAsset.img;
+            logTracker("bid response", a.url,
+                `bid ${ad.bid.id} · ${ad.bid.price} ${ad.currency} · crid ${ad.bid.crid ?? "-"} · ${a.w ?? "?"}x${a.h ?? "?"} · loading creative`);
+            if (ad.bid.nurl) fireTracker(ad, "win notice (nurl)", ad.bid.nurl);
+
+            const img = document.createElement("img");
+            ad.img = img;
+            img.alt = "Advertisement";
+            img.tabIndex = 0;   // focusable, so a remote's OK key can click it
+            img.onload = () => {
+                if (ad !== currentAd) return;
+                fitTileToWindow();   // auto-scale once the real size is known
+                onImpression(ad);
+            };
+            img.onerror = () => {
+                if (ad !== currentAd) return;
+                logTracker("render", img.src, "creative failed to load — no impression fired");
+                unloadAd();
+            };
+            img.addEventListener("click", () => onClick(ad));
+            img.addEventListener("keydown", (e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onClick(ad);
+                }
+            });
+            img.src = a.url;
+            nativeAdContainer.replaceChildren(img);
+        }
+
+        // Remove the tile, cancel any pending request and stop viewability timers
+        function unloadAd() {
+            if (inflight) {
+                inflight.abort();
+                inflight = null;
+            }
+            requestSeq++;
+            const ad = currentAd;
+            currentAd = null;
+            if (ad) {
+                ad.observer?.disconnect();
+                Object.values(ad.timers).forEach(clearTimeout);
+                ad.scripts.forEach(s => s.remove());
+            }
+            nativeAdContainer.replaceChildren();
+        }
+
         // Clear tiles
-        clearTilesBtn.addEventListener("click", () => {
-            nativeAdContainer.innerHTML = "";
-        });
+        clearTilesBtn.addEventListener("click", unloadAd);
 
         // Fetch tiles
         getTilesBtn.addEventListener("click", async () => {
+            unloadAd();   // one tile at a time
+            const seq = ++requestSeq;
+            const ctrl = new AbortController();
+            inflight = ctrl;
             try {
                 // Add a fresh cache-buster (cb) to every request; replaces any cb already in the URL
                 const url = new URL(document.getElementById("ad-tag-input").value);
@@ -374,34 +698,29 @@
                 if (headers["User-Agent"]) console.log(`User-Agent header: ${headers["User-Agent"]}`);
                 if (headers["X-Forwarded-For"]) console.log(`X-Forwarded-For header: ${headers["X-Forwarded-For"]}`);
 
-                const response = await fetch(url, { cache: "no-store", headers });
+                const response = await fetch(url, { cache: "no-store", headers, signal: ctrl.signal });
                 if (!response.ok) throw new Error(`HTTP error! Status: ${response.status}`);
 
-                // No fill: 204 No Content, an empty body, or no bids in the response
+                // No fill: 204 No Content, an empty body, or no usable bid in the response
                 const body = await response.text();
+                if (seq !== requestSeq) return;   // unloaded or replaced while waiting
                 if (response.status === 204 || !body.trim()) {
-                    console.warn(`No ad returned (HTTP ${response.status}, empty response) - no fill for this request.`);
+                    logTracker("bid response", "", `no fill (HTTP ${response.status}, empty response)`);
                     return;
                 }
                 const data = JSON.parse(body);
-                const bid = data.seatbid?.[0]?.bid?.[0];
-                if (!bid?.adm) {
-                    console.warn("No ad returned (response has no bids) - no fill for this request.", data);
+                const parsed = parseNativeResponse(data);
+                if (!parsed) {
+                    logTracker("bid response", "", "no fill (no bid with a native image ad)");
+                    console.warn("No usable bid in response", data);
                     return;
                 }
-                const adm = JSON.parse(bid.adm);
-                const imgUrl = adm.native.assets[0].img.url;
-
-                const img = document.createElement("img");
-                img.onload = fitTileToWindow;   // auto-scale once the real size is known
-                img.src = imgUrl;
-
-                nativeAdContainer.replaceChildren(img);
-
-                // Fire impression tracker
-                await fetch(adm.native.imptrackers[0], { headers: adRequestHeaders() });
+                renderAd(parsed);
             } catch (error) {
+                if (error.name === "AbortError") return;   // unloaded before the response arrived
                 console.error(`Error: ${error.message}`);
+            } finally {
+                if (inflight === ctrl) inflight = null;
             }
         });
 
