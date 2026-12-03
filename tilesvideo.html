@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+   <meta charset="utf-8">
+   <meta name="viewport" content="width=device-width, initial-scale=1">
+   <title>SpringServe Tiles - Pro Manager</title>
+   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+   <script type="text/javascript" src="https://imasdk.googleapis.com/js/sdkloader/ima3.js"></script>
+
+   <style>
+      body {
+         background-color: #f0f2f5;
+         color: #212529;
+         font-family: system-ui, -apple-system, sans-serif;
+      }
+
+      .header-bar {
+         background-color: #ffffff;
+         border-bottom: 1px solid #dee2e6;
+         padding: 2px 0;
+         margin-bottom: 2px; /* Reduced gap */
+         box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+      }
+
+      .control-panel {
+         background: #ffffff;
+         border: 1px solid #dee2e6;
+         padding: 12px;
+         border-radius: 8px;
+         margin-bottom: 5px; /* Reduced gap */
+      }
+
+      #content {
+         width: 1280px;
+         height: 720px;
+         margin: 0 auto;
+         background-color: #000;
+         position: relative;
+         border-radius: 4px;
+         overflow: hidden;
+         box-shadow: 0 4px 20px rgba(0, 0, 0, 0.15);
+      }
+
+      /* Ad Overlay Styling */
+      #adContainer {
+         position: absolute;
+         top: 90px;
+         left: 50px;
+         transform-origin: top left;
+         z-index: 100;
+         background-color: #000;
+         display: none;
+         box-shadow: 0 5px 15px rgba(0, 0, 0, 0.4);
+      }
+
+      #ad-overlay-text {
+         position: absolute;
+         top: 0;
+         width: 100%;
+         text-align: center;
+         color: white;
+         background: rgba(0, 0, 0, 0.7);
+         font-size: 14px;
+         padding: 4px 0;
+         pointer-events: none;
+         z-index: 1000;
+      }
+
+      /* Compact Controls */
+      .control-box {
+         border: 1px solid #e9ecef;
+         background: #f8f9fa;
+         padding: 2px 10px;
+         border-radius: 6px;
+         margin-right: 8px;
+      }
+
+      .manual-input {
+         width: 65px;
+         border: 1px solid #ced4da;
+         border-radius: 4px;
+         text-align: center;
+         margin-left: 5px;
+         font-size: 0.9rem;
+      }
+      
+      .status-badge {
+         font-size: 0.75rem;
+         padding: 3px 10px;
+         border-radius: 20px;
+         background: #e7f5ff;
+         color: #1971c2;
+         font-weight: 700;
+         text-transform: uppercase;
+      }
+   </style>
+</head>
+
+<body>
+   <div class="header-bar">
+      <div class="container d-flex justify-content-between align-items-center">
+         <div class="d-flex align-items-center">
+            <img class="img-fluid align-middle" src="logo.png" alt="SpringServe Logo">
+            <span class="fs-2 fw-bold text-black me-3">SpringServe Tiles</span>
+            <div id="playback-status" class="status-badge">Video Playing</div>
+         </div>
+      </div>
+   </div>
+
+   <div class="container">
+      <div class="control-panel">
+         <div class="input-group input-group-sm mb-1">
+            <span class="input-group-text bg-light fw-bold">Tiles URL</span>
+            <input class="form-control" id="ad-tag-input" type="url"
+               value="https://tiles.springserve.com/nv/805115?sizes=480x270">
+            <button class="btn btn-primary px-3" id="get_tiles" type="button">Load</button>
+            <button class="btn btn-outline-danger" id="clear_tiles" type="button">Unload</button>
+         </div>
+
+         <div class="d-flex align-items-center flex-wrap">
+            <form id="controlsForm" class="d-flex align-items-center flex-wrap w-100">
+               <div class="control-box d-flex align-items-center">
+                  <label class="small fw-bold">Vertical Position</label>
+                  <input type="range" id="vertical_pos" min="-400" max="720" step="1" value="90" class="mx-2">
+                  <input type="number" id="vpos_value" class="manual-input" value="90">
+               </div>
+               <div class="control-box d-flex align-items-center">
+                  <label class="small fw-bold">Horizontal Position</label>
+                  <input type="range" id="horizontal_pos" min="-800" max="1280" step="1" value="50" class="mx-2">
+                  <input type="number" id="hpos_value" class="manual-input" value="50">
+               </div>
+               <div class="control-box d-flex align-items-center">
+                  <label class="small fw-bold">Scale</label>
+                  <input type="range" id="tiles_scale" min="0" max="5" step="0.01" value="1" class="mx-2">
+                  <input type="number" id="scale_value" class="manual-input" value="1" step="0.01">
+               </div>
+               <button type="reset" id="reset_values" class="btn btn-sm btn-link text-decoration-none ms-auto p-0">
+                  Reset
+               </button>
+            </form>
+         </div>
+      </div>
+
+      <div id="content">
+         <div class="position-absolute w-100 h-100 my=1">
+            <video id="contentElement" width="1280" height="720" controls autoplay loop muted>
+               <source src="https://assets.springserve.com/video_creatives/001/149/002/Tibet-8020539.mp4"
+                  type="video/mp4">
+            </video>
+         </div>
+         <div id="adContainer">
+            <div id="nativeAdContainer"></div>
+         </div>
+      </div>
+   </div>
+
+   <script>
+      let adsLoader, adsManager, adDisplayContainer;
+      let adWidth = 320;
+      let adHeight = 180;
+
+      const contentVideo = document.getElementById('contentElement');
+      const statusBadge = document.getElementById('playback-status');
+      const loadBtn = document.getElementById('get_tiles');
+      const unloadBtn = document.getElementById('clear_tiles');
+      const adTagInput = document.getElementById('ad-tag-input');
+      const nativeAdContainer = document.getElementById('nativeAdContainer');
+      const adWrapper = document.getElementById('adContainer');
+      const controlsForm = document.getElementById('controlsForm');
+
+      const vRange = document.getElementById('vertical_pos'), vInput = document.getElementById('vpos_value');
+      const hRange = document.getElementById('horizontal_pos'), hInput = document.getElementById('hpos_value');
+      const sRange = document.getElementById('tiles_scale'), sInput = document.getElementById('scale_value');
+
+      /** * 1. AUTOMATION LOGIC (PAUSE/PLAY)
+       */
+      contentVideo.addEventListener('pause', () => {
+         statusBadge.innerText = "Video Paused";
+         statusBadge.className = "status-badge bg-danger text-white";
+         
+         // CHECK: If ad is already loaded, don't restart it (Fixes flicker)
+         if (!contentVideo.ended && !adsManager) {
+            triggerAdSequence();
+         }
+      });
+
+      contentVideo.addEventListener('play', () => {
+         statusBadge.innerText = "Video Playing";
+         statusBadge.className = "status-badge";
+         cleanupAd();
+      });
+
+      /**
+       * 2. CORE AD ENGINE
+       */
+      function triggerAdSequence() {
+         cleanupAd();
+         createAdsLoader();
+         requestAd();
+      }
+
+      function createAdsLoader() {
+         if (adsLoader) adsLoader.destroy();
+         nativeAdContainer.innerHTML = '';
+         adDisplayContainer = new google.ima.AdDisplayContainer(nativeAdContainer);
+         adsLoader = new google.ima.AdsLoader(adDisplayContainer);
+         adsLoader.addEventListener(google.ima.AdsManagerLoadedEvent.Type.ADS_MANAGER_LOADED, onAdsManagerLoaded, false);
+      }
+
+      async function requestAd() {
+         try {
+            const urlStr = adTagInput.value;
+            const url = new URL(urlStr);
+            const sizes = url.searchParams.get('sizes');
+            if(sizes && sizes.includes('x')) {
+               const parts = sizes.split('x');
+               adWidth = parseInt(parts[0]);
+               adHeight = parseInt(parts[1]);
+               adWrapper.style.width = adWidth + 'px';
+               adWrapper.style.height = adHeight + 'px';
+            }
+
+            const response = await fetch(urlStr);
+            const data = await response.json();
+            if (!data.seatbid || !data.seatbid[0].bid[0].adm) return;
+
+            const adm = JSON.parse(data.seatbid[0].bid[0].adm);
+            const vastTag = adm.native.assets.find(a => a.video)?.video.vasttag;
+            const overlayText = adm.native.assets.find(a => a.data)?.data.value;
+
+            if (overlayText) {
+               const textDiv = document.createElement('div');
+               textDiv.id = 'ad-overlay-text';
+               textDiv.innerText = overlayText;
+               nativeAdContainer.appendChild(textDiv);
+            }
+
+            adDisplayContainer.initialize();
+            const adsRequest = new google.ima.AdsRequest();
+            adsRequest.adsResponse = vastTag;
+            adsRequest.linearAdSlotWidth = adWidth;
+            adsRequest.linearAdSlotHeight = adHeight;
+            adsLoader.requestAds(adsRequest);
+         } catch (e) { console.error("Ad Request Failed", e); }
+      }
+
+      function onAdsManagerLoaded(e) {
+         adsManager = e.getAdsManager(document.createElement('video'));
+         adsManager.addEventListener(google.ima.AdEvent.Type.STARTED, () => {
+            adWrapper.style.display = 'block';
+         });
+         adsManager.addEventListener(google.ima.AdEvent.Type.COMPLETE, cleanupAd);
+         adsManager.init(adWidth, adHeight, google.ima.ViewMode.NORMAL);
+         adsManager.start();
+      }
+
+      function cleanupAd() {
+         const overlay = document.getElementById('ad-overlay-text');
+         if (overlay) overlay.remove();
+         adWrapper.style.display = 'none';
+         if (adsManager) { 
+            adsManager.destroy(); 
+            adsManager = null; 
+         }
+      }
+
+      /**
+       * 3. UI CONTROLS
+       */
+      const updateUI = (source) => {
+         if (source === 'range') {
+            vInput.value = vRange.value; hInput.value = hRange.value; sInput.value = sRange.value;
+         } else {
+            vRange.value = vInput.value; hRange.value = hInput.value; sRange.value = sInput.value;
+         }
+         adWrapper.style.top = `${vRange.value}px`;
+         adWrapper.style.left = `${hRange.value}px`;
+         adWrapper.style.transform = `scale(${sRange.value})`;
+      };
+
+      [vRange, hRange, sRange, vInput, hInput, sInput].forEach(el => 
+         el.addEventListener('input', () => updateUI(el.type === 'range' ? 'range' : 'input'))
+      );
+      
+      controlsForm.addEventListener('reset', () => setTimeout(updateUI, 10));
+      loadBtn.addEventListener('click', triggerAdSequence);
+      unloadBtn.addEventListener('click', cleanupAd);
+   </script>
+</body>
+
+</html>
